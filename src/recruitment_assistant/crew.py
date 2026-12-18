@@ -66,16 +66,10 @@ class QuotaExhaustedError(RuntimeError):
 
 
 def configured_providers() -> list[str]:
-    """Ordered providers: primary first, Gemini as quota fallback.
-
-    GitHub Models is the default primary. OpenAI (paid, legacy) is only used
-    as primary when no GitHub token is configured, and never as a fallback.
-    """
+    """Return configured providers in order, preferring Groq over Gemini."""
     providers = []
-    if os.getenv("GITHUB_TOKEN", "").strip():
-        providers.append("github")
-    elif os.getenv("OPENAI_API_KEY", "").strip():
-        providers.append("openai")
+    if os.getenv("GROQ_API_KEY", "").strip():
+        providers.append("groq")
     if os.getenv("GEMINI_API_KEY", "").strip():
         providers.append("gemini")
     return providers
@@ -85,28 +79,26 @@ def _build_llm(llm_class, provider: str | None):
     providers = configured_providers()
     provider = provider or (providers[0] if providers else None)
     common = {"temperature": 0, "max_tokens": 2048}
-    if provider == "github":
-        model = os.getenv("GITHUB_MODELS_MODEL", "").strip() or "openai/gpt-4o-mini"
+    if provider == "groq":
+        model = os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
+        if not model.startswith("openai/"):
+            model = f"openai/{model}"
         base_url = (
-            os.getenv("GITHUB_MODELS_BASE_URL", "").strip() or "https://models.github.ai/inference"
+            os.getenv("GROQ_BASE_URL", "").strip() or "https://api.groq.com/openai/v1"
         )
-        # "openai/" selects LiteLLM's OpenAI-compatible route; the rest is the model id.
         return llm_class(
-            model=f"openai/{model}",
+            model=model,
             base_url=base_url,
-            api_key=os.environ["GITHUB_TOKEN"].strip(),
+            api_key=os.environ["GROQ_API_KEY"].strip(),
             **common,
         )
     if provider == "gemini":
-        model = os.getenv("GEMINI_MODEL", "").strip() or "gemini/gemini-2.0-flash"
+        model = os.getenv("GEMINI_MODEL", "").strip() or "gemini/gemini-3.8-flash"
         if not model.startswith("gemini/"):
             model = f"gemini/{model}"
         return llm_class(model=model, api_key=os.environ["GEMINI_API_KEY"].strip(), **common)
-    if provider == "openai":
-        model = os.getenv("OPENAI_MODEL", "gpt-4o").strip() or "gpt-4o"
-        return llm_class(model=f"openai/{model}", api_key=os.environ["OPENAI_API_KEY"].strip(), **common)
     raise CrewConfigurationError(
-        "No LLM provider is configured. Set GITHUB_TOKEN (or GEMINI_API_KEY) to run the crew."
+        "No LLM provider is configured. Set GROQ_API_KEY to run the crew."
     )
 
 
@@ -134,7 +126,7 @@ _PHONE = re.compile(r"(?<!\w)\+?\d[\d\s().-]{7,}\d")
 
 
 def anonymize(text: str) -> str:
-    """Strip direct identifiers before data goes to the free Gemini tier."""
+    """Strip common direct identifiers before fixture data goes to Gemini."""
     text = _EMAIL.sub("[email removed]", text)
     text = _URL.sub("[link removed]", text)
     return _PHONE.sub("[phone removed]", text)
@@ -189,13 +181,22 @@ def run_crew(job_requirements: str, candidate_profiles: str = "") -> str:
     use_web_research = web_research_enabled()
     tracing_enabled = os.getenv("CREWAI_TRACING", "false").strip().lower() == "true"
     profiles = candidate_profiles.strip()
-    if not profiles and not use_web_research:
+    fixture_only_run = not profiles and not use_web_research
+    if fixture_only_run:
         profiles = FIXTURE_CANDIDATES
+
+    providers = configured_providers()
+    if not fixture_only_run:
+        providers = [provider for provider in providers if provider == "groq"]
+        if not providers:
+            raise CrewConfigurationError(
+                "Groq must be configured for user-supplied or researched candidate data; "
+                "the free Gemini tier is only enabled for synthetic fixtures."
+            )
 
     started_at = time.monotonic()
     logger.info("application_crew_execution_started tracing=%s", tracing_enabled)
-    # First attempt uses the primary provider; fallbacks only run on quota errors.
-    attempts: list[str | None] = [None, *configured_providers()[1:]]
+    attempts: list[str | None] = [None, *providers[1:]]
     try:
         for index, provider in enumerate(attempts):
             if provider == "gemini":

@@ -80,7 +80,7 @@ Before running the project, ensure you have:
 
 - Python 3.11+
 - Node.js and npm
-- A valid OpenAI API key for CrewAI runs
+- A Groq API key for CrewAI runs; Gemini is an optional fallback for synthetic fixture runs only
 - Optional: a Serper API key for search-enabled runs
 
 ### Environment Setup
@@ -97,11 +97,11 @@ Set the required runtime and provider settings in the same PowerShell session th
 
 ```powershell
 $env:AAMAD_TARGET_RUNTIME = "crewai"
-$env:OPENAI_API_KEY = "your-openai-api-key"
-$env:OPENAI_MODEL = "gpt-4o"
+$env:GROQ_API_KEY = "your-groq-api-key"
+$env:GROQ_MODEL = "openai/gpt-oss-120b"
 ```
 
-`AAMAD_TARGET_RUNTIME=crewai` selects the implemented backend runtime. `OPENAI_API_KEY` is required for actual CrewAI execution, including fixture-backed runs. For optional public web research, also set both of these values:
+`AAMAD_TARGET_RUNTIME=crewai` selects the backend runtime. Groq Free is rate-limited; Gemini fallback is restricted to synthetic fixture runs because Google may use free-tier content to improve its products. For optional public web research, also set both of these values:
 
 ```powershell
 $env:SERPER_API_KEY = "your-serper-api-key"
@@ -186,7 +186,7 @@ The Build phase is complete. The backend, recruiter UI, and API integration are 
 
 ### Phase 2: Hosted database and public API (planned)
 
-Phase 2 moves runs and reports to a hosted database and exposes a public API for a future mobile app, with no monetary cost. The plan uses Neon Postgres (SQLite for development and tests) via `DATABASE_URL`, SQLAlchemy and Alembic, GitHub Models as the free LLM, Firebase Auth for identity, a persistent run queue, and a daily run limit. The API host is Render (Hugging Face Spaces as plan B). See `project-context/4.phase2/persistence.md` for decisions, data model, work plan, acceptance criteria, risks, and open questions.
+Phase 2 moves runs and reports to a hosted database and exposes a public API for a future mobile app, with no monetary cost. The plan uses Neon Postgres (SQLite for development and tests) via `DATABASE_URL`, SQLAlchemy and Alembic, Groq Free as the primary LLM, Gemini fallback only for synthetic fixture runs, Firebase Auth for identity, a persistent run queue, and a daily run limit. The API host is Render (Hugging Face Spaces as plan B). See `project-context/4.phase2/persistence.md` for decisions, data model, work plan, acceptance criteria, risks, and open questions.
 
 ---
 

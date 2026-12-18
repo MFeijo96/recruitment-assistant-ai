@@ -90,7 +90,7 @@ Resolved `AAMAD_TARGET_RUNTIME=crewai` (unchanged). Design reference: `project-c
 
 - `models.py` / `repository.py` / `db.py`: SQLAlchemy 2.x with portable types only. `DATABASE_URL` selects SQLite (default `sqlite:///./recruitment_assistant.db`) or Neon Postgres (`postgresql+psycopg://...`; `postgres://` is normalized). Tables: `users`, `runs`, `job_briefs`, `candidate_profiles`, `reports`, `consents`, `usage_daily` (global), `usage_user_daily` (per user).
 - `worker.py`: one background thread claims the oldest `queued` run (FIFO), runs the crew, stores the report or a sanitized failure. On startup, runs left `running` are marked `failed` (`interrupted`); `queued` runs are kept and processed.
-- `crew.py`: GitHub Models primary (`GITHUB_TOKEN`, `GITHUB_MODELS_MODEL`, `GITHUB_MODELS_BASE_URL`, via CrewAI LLM/LiteLLM); Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`) only after a quota/rate-limit error, with e-mails, URLs and phone numbers stripped; OpenAI is used only when no `GITHUB_TOKEN` is set (legacy). All providers exhausted raises `QuotaExhaustedError`.
+- `crew.py`: Groq primary (`GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_BASE_URL`, via CrewAI's OpenAI-compatible route); Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`) is a quota fallback only for runs that use synthetic fixtures. User-supplied profiles and web-researched data never go to Gemini Free. GitHub Models was retired on July 30, 2026; no paid OpenAI fallback is configured. Exhausted providers raise `QuotaExhaustedError`.
 - `auth.py`: Firebase ID-token validation (`FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS` as JSON or file path). The verifier is injectable (`create_app(token_verifier=...)`).
 - `api.py`: `create_app(settings, token_verifier, crew_runner)` factory; module-level `app` for uvicorn.
 
@@ -114,7 +114,7 @@ Run status values: `queued`, `running`, `completed`, `failed`. Other users' runs
 
 ### Environment variables
 
-`DATABASE_URL`, `GITHUB_TOKEN`, `GITHUB_MODELS_MODEL`, `GITHUB_MODELS_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `OPENAI_API_KEY` (legacy), `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS`, `DAILY_RUN_LIMIT` (20), `USER_DAILY_RUN_LIMIT` (3), `FRONTEND_ORIGIN`, `AUTO_MIGRATE` (true), `LLM_QUOTA_COOLDOWN_SECONDS` (900), `APP_ENV`, and `AUTH_DEV_BYPASS` (default `false`; when `true` every request acts as `DEV_USER_ID`; ignored if `APP_ENV=production`). Secrets are never logged.
+`DATABASE_URL`, `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS`, `DAILY_RUN_LIMIT` (20), `USER_DAILY_RUN_LIMIT` (3), `FRONTEND_ORIGIN`, `AUTO_MIGRATE` (true), `LLM_QUOTA_COOLDOWN_SECONDS` (900), `APP_ENV`, and `AUTH_DEV_BYPASS` (default `false`; when `true` every request acts as `DEV_USER_ID`; ignored if `APP_ENV=production`). Secrets are never logged.
 
 ### Migrations
 
@@ -131,7 +131,7 @@ Quotas are counted at submission. Per-user and global counters are checked toget
 ### Remaining / known gaps
 
 - Firebase sign-in UI, consent UI, and run history UI in the frontend.
-- Real GitHub Models, Gemini, Firebase and Neon calls are untested here (stubs only); confirm Gemini model id and free-tier limits.
+- Real Groq, Gemini, Firebase and Neon calls are untested here (stubs only); confirm provider model IDs and current free-tier limits. Gemini fallback is restricted to synthetic fixtures because Gemini Free may use submitted content to improve Google products.
 - No rate limiting beyond daily quotas; no data export endpoint; indefinite retention; LGPD review pending.
 - Quota counters are not refunded on failure; a hung provider call cannot be forcibly cancelled.
 - Multi-process deployments need a DB-level lock for quota/claim (Postgres `SELECT ... FOR UPDATE SKIP LOCKED`).

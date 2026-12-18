@@ -20,9 +20,9 @@ Move the Recruitment Assistant from a local, in-memory MVP to a public API backe
 | Database | Neon Postgres free tier, shared by all clients |
 | Dev and tests | SQLite, selected via `DATABASE_URL` |
 | Data layer | SQLAlchemy 2.x and Alembic migrations |
-| LLM | GitHub Models free tier, authenticated with a GitHub token (replaces OpenAI) |
+| LLM | Groq Free as the primary provider; do not configure a paid fallback |
 | Quota exhausted | The API returns a clear error (for example HTTP 429 with a friendly message) that the mobile app displays |
-| LLM fallback | Gemini free tier, used when the GitHub Models quota runs out; send only anonymized data to it, since free-tier data may be used for training |
+| LLM fallback | Gemini free tier only for runs using synthetic fixtures. Do not send user-supplied or web-researched candidate data to Gemini Free because Google may use free-tier content to improve products |
 | Authentication | Firebase Auth (Spark plan) with e-mail sign-in for now, requiring verified e-mail addresses and password recovery; the API validates the Firebase ID token, rejects unverified e-mails, and ties runs to the user id. Other methods (Google, Apple) may be added later |
 | Quota | Global daily limit set by the `DAILY_RUN_LIMIT` environment variable (starting at 20, to be tuned after measuring real consumption); a per-user ceiling (for example 3 per day) is recommended |
 | Concurrency | Persistent queue stored in the database |
@@ -62,9 +62,9 @@ Free-tier limits change often. Confirm them on each provider's site before imple
 
 | Option | Notes |
 |---|---|
-| **GitHub Models (chosen)** | Free tier with a GitHub token, OpenAI-compatible endpoint, low rate and daily limits |
-| Gemini free tier | Candidate fallback; daily and per-minute quotas |
-| Groq free tier | Candidate fallback; fast, low limits |
+| **Groq Free (chosen)** | OpenAI-compatible API and published per-model limits; payment method is required only to upgrade from Free |
+| Gemini free tier | Synthetic-fixture fallback only; Google may use prompts and responses to improve products |
+| GitHub Models | Retired July 30, 2026; no longer available |
 | OpenRouter free models | Candidate fallback; availability changes often |
 | OpenAI | Paid; no longer the default |
 
@@ -102,9 +102,9 @@ All tables carry timestamps, foreign keys with indexes on `run_id` and `user_id`
 |---|---|---|
 | 1 | Update PRD and SAD with persistence, public API, auth, queue, and privacy requirements | @product-mgr, @system.arch |
 | 2 | Add dependencies (`sqlalchemy`, `alembic`, `psycopg[binary]`, Firebase token validation) and record in setup.md | @project.mgr |
-| 3 | Add `DATABASE_URL`, GitHub Models and Firebase variables to `.env.example` | @project.mgr |
+| 3 | Add `DATABASE_URL`, Groq and Firebase variables to `.env.example` | @project.mgr |
 | 4 | Implement models, migrations, and a repository layer replacing the in-memory registry | @backend.eng |
-| 5 | Switch the LLM configuration to GitHub Models and return a friendly error when its quota is exhausted | @backend.eng |
+| 5 | Configure Groq as primary, restrict Gemini fallback to synthetic fixtures, and return a friendly error when quotas are exhausted | @backend.eng |
 | 6 | Implement the persistent run queue and mark stale `running` runs as failed on startup | @backend.eng |
 | 7 | Add Firebase token validation, the global daily quota, rate limiting, and `/api/v1` versioning | @backend.eng |
 | 8 | Add consent capture and user data export and deletion endpoints | @backend.eng |
@@ -129,7 +129,7 @@ All tables carry timestamps, foreign keys with indexes on `run_id` and `user_id`
 ## 9. Risks and mitigations
 
 - **Indefinite retention vs. the ~0.5 GB free limit:** storage will eventually fill. Monitor size and store compact text only. With only two initial users this is low risk, but retention must be revisited before a wider release.
-- **Real personal data on free tiers:** Neon, Firebase, and GitHub Models free tiers offer no contractual data-processing guarantees, and the Gemini fallback may use free-tier data for training. The LGPD review is deferred; it must be completed (consent text, privacy policy, legal basis, retention) before opening the app to other users. Manual deletion by the user remains required.
+- **Real personal data on free tiers:** Groq retains inference content only in limited operational cases according to its data policy; Gemini Free may use submitted content to improve Google products, so it is limited to synthetic fixtures. The LGPD review is deferred; it must be completed (consent text, privacy policy, legal basis, retention) before opening the app to other users. Manual deletion by the user remains required.
 - **Quota sharing:** a global quota lets one user exhaust the day for everyone. Add the per-user ceiling before opening the app to more users.
 - **Free-tier changes:** avoid provider-specific features and keep SQLite for tests.
 - **Cold starts and sleeping hosts:** the app already polls run status; the mobile client must tolerate a slow first request.
@@ -138,5 +138,5 @@ All tables carry timestamps, foreign keys with indexes on `run_id` and `user_id`
 ## 10. Open questions
 
 - Which free-tier memory and hour limits apply to Render for a CrewAI workload? Confirm before deploying.
-- What is the real LLM quota consumption per run on GitHub Models, to tune `DAILY_RUN_LIMIT`?
+- What is the real LLM quota consumption per run on Groq, to tune `DAILY_RUN_LIMIT`?
 - LGPD review (consent text, legal basis, final retention) is deferred and tracked as a pre-release gate.

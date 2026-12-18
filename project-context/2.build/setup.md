@@ -13,7 +13,7 @@ Recorded in `requirements.txt` and `pyproject.toml`:
 | `psycopg[binary]>=3.2,<4.0` | Postgres driver for Neon |
 | `firebase-admin>=6.5,<7.0` | Validate Firebase Auth ID tokens |
 
-The LLM providers (GitHub Models and the Gemini fallback) are reached through CrewAI's existing LiteLLM support, so no extra package was added.
+The LLM providers (Groq primary and Gemini fallback for synthetic fixtures only) are reached through CrewAI's existing LiteLLM support, so no extra package was added. GitHub Models was retired on July 30, 2026.
 
 Verification: installed into a fresh `.venv` with `python -m pip install -r requirements.txt`; `pip check` reported no broken requirements, and `sqlalchemy`, `alembic`, `psycopg`, `firebase_admin`, and `crewai` all import. The first attempts hit network timeouts from PyPI; retrying with `--default-timeout 120 --retries 5` succeeded.
 
@@ -21,8 +21,8 @@ Verification: installed into a fresh `.venv` with `python -m pip install -r requ
 
 | Variable | Purpose |
 |---|---|
-| `GITHUB_TOKEN`, `GITHUB_MODELS_MODEL`, `GITHUB_MODELS_BASE_URL` | Primary free LLM (GitHub Models) |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Fallback LLM, anonymized data only |
+| `GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_BASE_URL` | Primary LLM (Groq Free) |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Fallback for synthetic fixture runs only |
 | `DATABASE_URL` | SQLite by default; Neon Postgres URL for the hosted API |
 | `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS` | Firebase Auth token validation |
 | `DAILY_RUN_LIMIT` | Global runs per day (starts at 20) |
@@ -38,7 +38,7 @@ Verification: installed into a fresh `.venv` with `python -m pip install -r requ
 
 1. Create a Neon project and copy its connection string into `DATABASE_URL`.
 2. Create a Firebase project, enable E-mail/Password sign-in with e-mail verification, and generate a service-account key.
-3. Create a GitHub token with access to GitHub Models and a Gemini API key.
+3. Create a Groq API key; optionally create a Gemini API key for synthetic fixture runs only.
 4. Create the API host account (Render) and store the secrets in its secret store, never in the repository.
 
 ## Not done in this step

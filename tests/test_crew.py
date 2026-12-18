@@ -19,7 +19,7 @@ Draft only.
 
 def test_crew_has_three_sequential_agents_and_context_chain(monkeypatch):
     monkeypatch.setenv("AAMAD_TARGET_RUNTIME", "crewai")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
     monkeypatch.setenv("AAMAD_ENABLE_WEB_RESEARCH", "false")
     monkeypatch.delenv("CREWAI_TRACING", raising=False)
     monkeypatch.delenv("SERPER_API_KEY", raising=False)
@@ -54,7 +54,7 @@ def test_crew_has_three_sequential_agents_and_context_chain(monkeypatch):
 
 def test_crew_tracing_can_be_enabled(monkeypatch):
     monkeypatch.setenv("AAMAD_TARGET_RUNTIME", "crewai")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
     monkeypatch.setenv("CREWAI_TRACING", "true")
     monkeypatch.setenv("AAMAD_ENABLE_WEB_RESEARCH", "false")
     monkeypatch.delenv("SERPER_API_KEY", raising=False)
@@ -105,37 +105,77 @@ def _fake_build(calls, failing):
             self.provider = provider
 
         def kickoff(self, inputs):
-            calls.append((self.provider, inputs["job_requirements"]))
+            calls.append(
+                (self.provider, inputs["job_requirements"], inputs["candidate_profiles"])
+            )
             if self.provider in failing:
                 raise RuntimeError("429 rate limit exceeded")
             return SimpleNamespace(raw=VALID_REPORT)
 
-    return lambda provider=None: FakeCrew(provider or "github")
+    return lambda provider=None: FakeCrew(provider or "groq")
 
 
 def _configure_providers(monkeypatch):
-    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv("GROQ_API_KEY", "t")
     monkeypatch.setenv("GEMINI_API_KEY", "g")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("AAMAD_ENABLE_WEB_RESEARCH", "false")
 
 
+def test_groq_uses_openai_compatible_configuration(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-key")
+    monkeypatch.setenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    monkeypatch.setenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+    captured = {}
+
+    def fake_llm(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    crew_module._build_llm(fake_llm, "groq")
+
+    assert captured["model"] == "openai/gpt-oss-120b"
+    assert captured["base_url"] == "https://api.groq.com/openai/v1"
+    assert captured["api_key"] == "groq-test-key"
+
+
 def test_gemini_fallback_only_on_quota_and_anonymizes(monkeypatch):
     _configure_providers(monkeypatch)
     calls = []
-    monkeypatch.setattr(crew_module, "build_crew", _fake_build(calls, {"github"}))
+    monkeypatch.setattr(crew_module, "build_crew", _fake_build(calls, {"groq"}))
 
-    assert crew_module.run_crew("Contact boss@example.com", "x") == VALID_REPORT
-    assert [c[0] for c in calls] == ["github", "gemini"]
+    assert crew_module.run_crew("Contact boss@example.com") == VALID_REPORT
+    assert [c[0] for c in calls] == ["groq", "gemini"]
     assert "boss@example.com" not in calls[1][1]
+    assert "Candidate A" in calls[1][2]
 
 
 def test_all_providers_exhausted_raises_quota_error(monkeypatch):
     _configure_providers(monkeypatch)
-    monkeypatch.setattr(crew_module, "build_crew", _fake_build([], {"github", "gemini"}))
+    monkeypatch.setattr(crew_module, "build_crew", _fake_build([], {"groq", "gemini"}))
 
     with pytest.raises(crew_module.QuotaExhaustedError):
-        crew_module.run_crew("job", "x")
+        crew_module.run_crew("job")
+
+
+def test_gemini_fallback_is_disabled_for_user_candidate_profiles(monkeypatch):
+    _configure_providers(monkeypatch)
+    calls = []
+    monkeypatch.setattr(crew_module, "build_crew", _fake_build(calls, {"groq"}))
+
+    with pytest.raises(crew_module.QuotaExhaustedError):
+        crew_module.run_crew("job", "candidate profile")
+
+    assert [call[0] for call in calls] == ["groq"]
+
+
+def test_gemini_cannot_be_primary_for_user_candidate_profiles(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.setenv("AAMAD_ENABLE_WEB_RESEARCH", "false")
+
+    with pytest.raises(crew_module.CrewConfigurationError, match="Groq must be configured"):
+        crew_module.run_crew("job", "candidate profile")
 
 
 def test_non_quota_error_does_not_fall_back(monkeypatch):
