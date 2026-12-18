@@ -184,6 +184,10 @@ The Build phase is complete. The backend, recruiter UI, and API integration are 
 - Complete Deliver-phase packaging and operational documentation
 - Keep the MVP local or within an approved controlled demo; production hiring use is out of scope
 
+### Phase 2: Hosted database and public API (planned)
+
+Phase 2 moves runs and reports to a hosted database and exposes a public API for a future mobile app, with no monetary cost. The plan uses Neon Postgres (SQLite for development and tests) via `DATABASE_URL`, SQLAlchemy and Alembic, GitHub Models as the free LLM, Firebase Auth for identity, a persistent run queue, and a daily run limit. The API host is Render (Hugging Face Spaces as plan B). See `project-context/4.phase2/persistence.md` for decisions, data model, work plan, acceptance criteria, risks, and open questions.
+
 ---
 
 ## Development Notes

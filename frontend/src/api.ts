@@ -1,4 +1,4 @@
-export type RunStatus = "queued" | "running" | "succeeded" | "failed";
+export type RunStatus = "queued" | "running" | "completed" | "failed";
 
 type RunResponse = {
     run_id: string;
@@ -11,10 +11,17 @@ type ErrorResponse = {
     error?: { message?: string };
 };
 
+// Firebase sign-in UI is not part of this client yet. Supply a Firebase ID token via
+// VITE_API_ID_TOKEN; with AUTH_DEV_BYPASS=true on the backend no token is needed.
+function authHeaders(): Record<string, string> {
+    const token = import.meta.env.VITE_API_ID_TOKEN as string | undefined;
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 async function request<T>(path: string, init: RequestInit): Promise<T> {
     let response: Response;
     try {
-        response = await fetch(path, init);
+        response = await fetch(path, { ...init, headers: { ...authHeaders(), ...init.headers } });
     } catch {
         throw new Error("Could not reach the backend. Check that the API is running on 127.0.0.1:8000.");
     }
@@ -50,7 +57,7 @@ export async function runShortlist(
     signal: AbortSignal,
     onStatus: (status: RunStatus) => void,
 ): Promise<string> {
-    const accepted = await request<RunResponse>("/api/runs", {
+    const accepted = await request<RunResponse>("/api/v1/runs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -64,10 +71,10 @@ export async function runShortlist(
     const deadline = Date.now() + 490_000;
     while (Date.now() < deadline) {
         await waitForNextPoll(signal);
-        const run = await request<RunResponse>(`/api/runs/${encodeURIComponent(accepted.run_id)}`, { signal });
+        const run = await request<RunResponse>(`/api/v1/runs/${encodeURIComponent(accepted.run_id)}`, { signal });
         onStatus(run.status);
 
-        if (run.status === "succeeded") {
+        if (run.status === "completed") {
             if (!run.report_markdown) throw new Error("The run completed without a report.");
             return run.report_markdown;
         }

@@ -97,3 +97,57 @@ def test_web_research_requires_both_opt_in_and_key(monkeypatch):
 
     monkeypatch.setenv("SERPER_API_KEY", "test-key")
     assert crew_module.web_research_enabled() is True
+
+
+def _fake_build(calls, failing):
+    class FakeCrew:
+        def __init__(self, provider):
+            self.provider = provider
+
+        def kickoff(self, inputs):
+            calls.append((self.provider, inputs["job_requirements"]))
+            if self.provider in failing:
+                raise RuntimeError("429 rate limit exceeded")
+            return SimpleNamespace(raw=VALID_REPORT)
+
+    return lambda provider=None: FakeCrew(provider or "github")
+
+
+def _configure_providers(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setenv("GEMINI_API_KEY", "g")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("AAMAD_ENABLE_WEB_RESEARCH", "false")
+
+
+def test_gemini_fallback_only_on_quota_and_anonymizes(monkeypatch):
+    _configure_providers(monkeypatch)
+    calls = []
+    monkeypatch.setattr(crew_module, "build_crew", _fake_build(calls, {"github"}))
+
+    assert crew_module.run_crew("Contact boss@example.com", "x") == VALID_REPORT
+    assert [c[0] for c in calls] == ["github", "gemini"]
+    assert "boss@example.com" not in calls[1][1]
+
+
+def test_all_providers_exhausted_raises_quota_error(monkeypatch):
+    _configure_providers(monkeypatch)
+    monkeypatch.setattr(crew_module, "build_crew", _fake_build([], {"github", "gemini"}))
+
+    with pytest.raises(crew_module.QuotaExhaustedError):
+        crew_module.run_crew("job", "x")
+
+
+def test_non_quota_error_does_not_fall_back(monkeypatch):
+    _configure_providers(monkeypatch)
+    calls = []
+
+    class Boom:
+        def kickoff(self, inputs):
+            calls.append(1)
+            raise ValueError("bad output")
+
+    monkeypatch.setattr(crew_module, "build_crew", lambda provider=None: Boom())
+    with pytest.raises(ValueError):
+        crew_module.run_crew("job", "x")
+    assert len(calls) == 1

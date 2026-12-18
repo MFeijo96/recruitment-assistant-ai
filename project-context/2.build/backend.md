@@ -81,3 +81,58 @@ Run the offline API tests with `python -m pytest -q`. Tests stub the crew call a
 - **Prompt Trace:** No runtime prompt or candidate text persisted; lifecycle-only sanitized logging is used.
 - **Persona/action:** `backend-eng` / `develop-be`, `define-agents`, `implement-endpoint`, `document-backend`.
 - **Timestamp:** 2026-10-02.
+
+## Phase 2: Persistence, Auth, Queue and Versioned API
+
+Resolved `AAMAD_TARGET_RUNTIME=crewai` (unchanged). Design reference: `project-context/4.phase2/persistence.md`.
+
+### Architecture
+
+- `models.py` / `repository.py` / `db.py`: SQLAlchemy 2.x with portable types only. `DATABASE_URL` selects SQLite (default `sqlite:///./recruitment_assistant.db`) or Neon Postgres (`postgresql+psycopg://...`; `postgres://` is normalized). Tables: `users`, `runs`, `job_briefs`, `candidate_profiles`, `reports`, `consents`, `usage_daily` (global), `usage_user_daily` (per user).
+- `worker.py`: one background thread claims the oldest `queued` run (FIFO), runs the crew, stores the report or a sanitized failure. On startup, runs left `running` are marked `failed` (`interrupted`); `queued` runs are kept and processed.
+- `crew.py`: GitHub Models primary (`GITHUB_TOKEN`, `GITHUB_MODELS_MODEL`, `GITHUB_MODELS_BASE_URL`, via CrewAI LLM/LiteLLM); Gemini (`GEMINI_API_KEY`, `GEMINI_MODEL`) only after a quota/rate-limit error, with e-mails, URLs and phone numbers stripped; OpenAI is used only when no `GITHUB_TOKEN` is set (legacy). All providers exhausted raises `QuotaExhaustedError`.
+- `auth.py`: Firebase ID-token validation (`FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS` as JSON or file path). The verifier is injectable (`create_app(token_verifier=...)`).
+- `api.py`: `create_app(settings, token_verifier, crew_runner)` factory; module-level `app` for uvicorn.
+
+### Endpoints (all but `/healthz` require `Authorization: Bearer <Firebase ID token>`)
+
+| Method and path | Result |
+|---|---|
+| `GET /healthz` | public, `{"status":"ok"}` |
+| `POST /api/v1/runs` | 202 `{run_id, status:"queued"}` |
+| `GET /api/v1/runs` | own runs (no reports) |
+| `GET /api/v1/runs/{id}` | status; `report_markdown` when `completed`; `error` when `failed` |
+| `DELETE /api/v1/runs/{id}` | 204; 409 while `running` |
+| `DELETE /api/v1/me` | 204; deletes all of the caller's runs, briefs, profiles, reports, consents and usage |
+| `POST /api/v1/consents` | 201 `{version, accepted_at}` for body `{version}` |
+
+Run status values: `queued`, `running`, `completed`, `failed`. Other users' runs return 404. The legacy `/api/runs` paths were removed.
+
+### Error codes (`{"error": {"code", "message"}}`)
+
+`unauthenticated` 401, `invalid_token` 401, `email_not_verified` 403, `auth_unavailable` 503, `validation_error` 400/422, `run_not_found` 404, `run_in_progress` 409, `daily_limit_reached` 429, `user_daily_limit_reached` 429, `llm_quota_exhausted` 429 (POST while all providers are exhausted; an already-queued run that hits exhaustion is re-queued, not failed, and the worker pauses for `LLM_QUOTA_COOLDOWN_SECONDS`), run failure codes `crew_failed`, `provider_failed`, `timeout`, `interrupted`.
+
+### Environment variables
+
+`DATABASE_URL`, `GITHUB_TOKEN`, `GITHUB_MODELS_MODEL`, `GITHUB_MODELS_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `OPENAI_API_KEY` (legacy), `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS`, `DAILY_RUN_LIMIT` (20), `USER_DAILY_RUN_LIMIT` (3), `FRONTEND_ORIGIN`, `AUTO_MIGRATE` (true), `LLM_QUOTA_COOLDOWN_SECONDS` (900), `APP_ENV`, and `AUTH_DEV_BYPASS` (default `false`; when `true` every request acts as `DEV_USER_ID`; ignored if `APP_ENV=production`). Secrets are never logged.
+
+### Migrations
+
+`alembic upgrade head` (reads `DATABASE_URL`; also runs on startup unless `AUTO_MIGRATE=false`). Verified on a clean SQLite file.
+
+### Frontend
+
+`frontend/src/api.ts` calls `/api/v1/runs` and treats `completed` as success. It sends `Authorization: Bearer $VITE_API_ID_TOKEN` when set; a real Firebase sign-in UI is not implemented, so locally use `AUTH_DEV_BYPASS=true`.
+
+### Quota semantics
+
+Quotas are counted at submission. Per-user and global counters are checked together under a process lock (single-process deployment, one uvicorn worker).
+
+### Remaining / known gaps
+
+- Firebase sign-in UI, consent UI, and run history UI in the frontend.
+- Real GitHub Models, Gemini, Firebase and Neon calls are untested here (stubs only); confirm Gemini model id and free-tier limits.
+- No rate limiting beyond daily quotas; no data export endpoint; indefinite retention; LGPD review pending.
+- Quota counters are not refunded on failure; a hung provider call cannot be forcibly cancelled.
+- Multi-process deployments need a DB-level lock for quota/claim (Postgres `SELECT ... FOR UPDATE SKIP LOCKED`).
+- Deploy config (Render/Neon/Firebase provisioning) belongs to devops.
